@@ -15,7 +15,7 @@ on:
 permissions: {}
 
 env:
-  SCANNER_SHA: a0b36c6acd8b895960e8f0df89508330b309062c
+  SCANNER_SHA: eca739258810e4ee9c05c3b862057fc0605d6f0a
 
 concurrency:
   group: scan-pr-${{ inputs.pr }}-${{ inputs.head_sha }}
@@ -45,7 +45,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo apt-get install -y --no-install-recommends bubblewrap cmake nodejs
           sudo apparmor_parser -r <<'PROFILE'
           abi <abi/4.0>,
           include <tunables/global>,
@@ -54,7 +54,7 @@ jobs:
           }
           PROFILE
           bwrap --unshare-user --disable-userns --ro-bind /usr /usr \
-            --ro-bind /lib /lib --ro-bind /lib64 /lib64 -- /usr/bin/true
+            --ro-bind /lib /lib --ro-bind /lib64 /lib64 -- /usr/bin/sh -ec '/usr/bin/cmake --version && /usr/bin/node --version'
           rustup toolchain install 1.100.0 --profile minimal --component rust-src
           base=https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.27.6
           curl --fail --silent --show-error --location --retry 3 -O "$base/codeql-bundle-rust-linux64.tar.zst"
@@ -86,7 +86,7 @@ jobs:
             --bundle "$RUNNER_TEMP" \
             --rust-toolchain "$(rustup run 1.100.0 rustc --print sysroot)" \
             --cargo-cache "$RUNNER_TEMP/scan-cargo" --output "$RUNNER_TEMP/reports"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f475aef8333 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: reports
         with:
           name: trusted-codeql-${{ github.run_id }}-${{ github.run_attempt }}
@@ -129,11 +129,13 @@ jobs:
           owner: TogetherWeOwn
           repositories: two-bot-next
           permission-checks: write
+          permission-contents: read
           permission-pull-requests: read
           permission-security-events: write
       - name: Publish native results and the merge verdict
         env:
           CODEQL_APP_TOKEN: ${{ steps.app.outputs.token }}
+          CODEQL_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           CODEQL_APP_ID: ${{ vars.CODEQL_APP_ID }}
           PR: ${{ inputs.pr }}
           HEAD_SHA: ${{ inputs.head_sha }}

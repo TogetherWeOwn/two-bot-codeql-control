@@ -68,10 +68,11 @@ def seed(pr, head, cache, temp):
             raise ValueError("too many registry dependencies missing from the trusted cache")
         # Cargo receives only validated registry coordinates. Its cwd and HOME have no
         # candidate configuration, source files, token, or build outputs.
-        cargo = Path(os.environ["TRUSTED_RUST_TOOLCHAIN"]) / "bin/cargo"
+        tool_bin = Path(os.environ["TRUSTED_RUST_TOOLCHAIN"]) / "bin"
+        cargo_env = {**env, "PATH": f"{tool_bin}:{SYSTEM_PATH}", "CARGO_HOME": str(cache)}
         for name, version, filename, digest in missing:
-            subprocess.run([cargo, "info", "--quiet", "--registry", "crates-io", f"{name}@{version}"],
-                           cwd=home, env={**env, "CARGO_HOME": str(cache)},
+            subprocess.run([tool_bin / "cargo", "info", "--quiet", "--registry", "crates-io", f"{name}@{version}"],
+                           cwd=home, env=cargo_env,
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True, timeout=30)
             if not verify_archive(cache, filename, digest):
                 raise ValueError("Cargo did not cache the exact locked crate")

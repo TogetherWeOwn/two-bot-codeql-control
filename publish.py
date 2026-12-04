@@ -9,10 +9,11 @@ import re
 import sys
 from tempfile import TemporaryDirectory
 import time
+from urllib.request import Request
 from zipfile import BadZipFile, ZipFile
 
-from publish_trusted_codeql import github, verdict
-from script_intake import read_with_overflow
+from publish_trusted_codeql import adjudicated_verdict, github
+from script_intake import decode_json, no_redirect_opener, read_with_overflow
 from trusted_codeql import LANGUAGES, MAX_SARIF, REPOSITORY, SHA
 
 
@@ -20,6 +21,30 @@ CHECK = "Trusted CodeQL"
 FILES = {"receipt.json": 4096, **{f"{language}.sarif": MAX_SARIF for language in LANGUAGES}}
 MAX_ARCHIVE = sum(FILES.values()) + 1024 * 1024
 ID = re.compile(r"[0-9a-fA-F-]{1,100}")
+SLUG = re.compile(r"[a-z0-9-]{1,100}")
+
+
+def require_publisher(token, slug, expected_app):
+    if expected_app <= 0 or expected_app in {15368, 4685085} or not SLUG.fullmatch(slug):
+        raise ValueError("a dedicated GitHub publisher App is required")
+    opener = no_redirect_opener(use_proxy=False)
+
+    def metadata(endpoint):
+        request = Request(f"https://api.github.com/{endpoint}", headers={
+            "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+        })
+        with opener.open(request, timeout=30) as response:
+            raw = read_with_overflow(response, 100_000)
+        if len(raw) > 100_000:
+            raise ValueError("GitHub App metadata exceeds the size limit")
+        return decode_json(raw)
+
+    app = metadata(f"apps/{slug}")
+    installation = metadata("installation/repositories")
+    if (app["id"], app["slug"], app["owner"]["login"]) != (expected_app, slug, "TogetherWeOwn"):
+        raise ValueError("the issued token identifies a different publisher App")
+    if installation["total_count"] != 1 or [repo["full_name"] for repo in installation["repositories"]] != [REPOSITORY]:
+        raise ValueError("the publisher token is not scoped to the scanned repository")
 
 
 def open_report_archive(archive_dir, expected_digest, output):
@@ -91,9 +116,11 @@ def publish(api, expected_app, pr, head, archive_dir, scan_result, digest):
             with TemporaryDirectory(prefix="verified-codeql-") as temporary:
                 reports = Path(temporary)
                 open_report_archive(archive_dir, digest, reports)
-                scores = verdict(reports, pr, head)
+                scores, accepted = adjudicated_verdict(api, reports, pr, head)
                 upload_reports(api, pr, head, reports)
             summary = "\n".join(f"{language} blocking findings: {count}" for language, count in scores.items())
+            if accepted:
+                summary += f"\nUnchanged Rust test findings previously dismissed on main: {accepted}"
             conclusion = "failure" if any(scores.values()) else "success"
         except (BadZipFile, KeyError, OSError, TypeError, ValueError) as error:
             print(f"Report verification or upload failed with {type(error).__name__}.", file=sys.stderr)
@@ -120,8 +147,9 @@ if __name__ == "__main__":
         raise SystemExit("expected a PR number and a full commit SHA")
     token = os.environ["CODEQL_APP_TOKEN"]
     app_id = int(os.environ["CODEQL_APP_ID"])
-    if not token or app_id <= 0:
+    if not token:
         raise SystemExit("the production GitHub App is required")
+    require_publisher(token, os.environ["CODEQL_APP_SLUG"], app_id)
     success = publish(lambda endpoint, body=None: github(token, endpoint, body), app_id, int(number), head,
                       Path(sys.argv[1]), os.environ["SCAN_RESULT"], os.environ["ARCHIVE_DIGEST"])
     raise SystemExit(0 if success else 1)
