@@ -13,7 +13,6 @@ ACCEPTED = {
     (54, 44, 54, 69), (79, 44, 79, 69), (56, 55, 56, 65), (71, 58, 71, 68),
     (73, 54, 73, 64), (81, 55, 81, 62), (85, 50, 85, 57), (87, 61, 87, 68),
 }
-REGION_KEYS = ("startLine", "startColumn", "endLine", "endColumn")
 
 
 def dismissed_rust_results(api, head, directory):
@@ -33,9 +32,12 @@ def dismissed_rust_results(api, head, directory):
         if level != "error" and (severity is None or float(severity) < 7):
             continue
         physical = result["locations"][0]["physicalLocation"]
-        if physical["artifactLocation"].get("uri") == SOURCE:
+        artifact = physical["artifactLocation"]
+        if (artifact.get("uriBaseId"), artifact.get("uri")) == ("%SRCROOT%", SOURCE):
             region = physical["region"]
-            match = tuple(region.get(key) for key in REGION_KEYS)
+            start = region.get("startLine")
+            # SARIF omits endLine when the region begins and ends on the same line.
+            match = (start, region.get("startColumn"), region.get("endLine", start), region.get("endColumn"))
             if match in ACCEPTED:
                 occurrences.add(match)
     if not occurrences:

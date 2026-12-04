@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 
+from dismissed import BLOB, RULE, SOURCE, dismissed_rust_results
 from publish_trusted_codeql import CHECK, publish, verdict
 from trusted_codeql import CODEQL_VERSION, LANGUAGES, REPOSITORY, RUST_VERSION
 
@@ -85,4 +86,25 @@ class TrustedCodeqlTests(unittest.TestCase):
         self.assertEqual(calls, ["pulls/123", "check-runs"])
         with self.assertRaisesRegex(ValueError, "expected App check"):
             publish(api, APP + 1, "canary/codeql", 123, HEAD, self.root)
+
+    def test_dismissal_matches_report_with_implicit_end_line_and_unchanged_blob(self):
+        region = {"startLine": 54, "startColumn": 44, "endColumn": 69}
+        location = {"physicalLocation": {
+            "artifactLocation": {"uri": SOURCE, "uriBaseId": "%SRCROOT%"}, "region": region,
+        }}
+        run = {"tool": {"driver": {"rules": [{"properties": {"security-severity": "9.0"}}]}},
+               "results": [{"ruleId": RULE, "ruleIndex": 0, "locations": [location]}]}
+        report = self.root / "rust.sarif"
+        report.write_text(json.dumps({"runs": [run]}))
+
+        def verify_blob(endpoint):
+            self.assertEqual(endpoint, f"contents/{SOURCE}?ref={HEAD}")
+            return {"type": "file", "path": SOURCE, "sha": BLOB}
+
+        self.assertEqual(dismissed_rust_results(verify_blob, HEAD, self.root), 1)
+        self.assertEqual(dismissed_rust_results(
+            lambda _: {"type": "file", "path": SOURCE, "sha": HEAD}, HEAD, self.root), 0)
+        region["endLine"] = 55
+        report.write_text(json.dumps({"runs": [run]}))
+        self.assertEqual(dismissed_rust_results(verify_blob, HEAD, self.root), 0)
 
