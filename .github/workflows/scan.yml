@@ -15,7 +15,7 @@ on:
 permissions: {}
 
 env:
-  SCANNER_SHA: eca739258810e4ee9c05c3b862057fc0605d6f0a
+  SCANNER_SHA: 014b6dfbfe858bdf2f103ec564a57b9fffe66862
 
 concurrency:
   group: scan-pr-${{ inputs.pr }}-${{ inputs.head_sha }}
