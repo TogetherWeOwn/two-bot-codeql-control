@@ -120,4 +120,3 @@ class TrustedCodeqlTests(unittest.TestCase):
             sink_location["physicalLocation"]["region"]["startLine"] += 1
             report.write_text(json.dumps({"runs": [run]}))
             self.assertEqual(dismissed_rust_results(verify_blob, HEAD, self.root), 0)
-
