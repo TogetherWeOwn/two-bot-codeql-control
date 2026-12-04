@@ -115,7 +115,10 @@ jobs:
           path: scanner
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: download
         if: needs.scan.result == 'success'
+        # A missing, expired or digest-mismatched artifact must still produce a failing verdict.
+        continue-on-error: true
         with:
           artifact-ids: ${{ needs.scan.outputs.artifact-id }}
           path: ${{ runner.temp }}/archive
@@ -140,6 +143,7 @@ jobs:
           PR: ${{ inputs.pr }}
           HEAD_SHA: ${{ inputs.head_sha }}
           SCAN_RESULT: ${{ needs.scan.result }}
+          DOWNLOAD_RESULT: ${{ steps.download.outcome }}
           ARCHIVE_DIGEST: ${{ needs.scan.outputs.artifact-digest }}
           PYTHONPATH: ${{ github.workspace }}/scanner/scripts
         run: python3 publish.py "$RUNNER_TEMP/archive"

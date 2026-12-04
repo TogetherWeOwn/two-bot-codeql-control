@@ -83,6 +83,8 @@ def upload_reports(api, pr, head, directory):
     pending = set()
     for language in LANGUAGES:
         zipped = gzip.compress((directory / f"{language}.sarif").read_bytes())
+        # Re-check right before each write so a push during verification or a prior upload stops it.
+        require_current_pr(api, pr, head)
         upload = api("code-scanning/sarifs", {
             "commit_sha": head,
             "ref": f"refs/pull/{pr}/head",
@@ -107,11 +109,13 @@ def upload_reports(api, pr, head, directory):
         raise TimeoutError("GitHub did not finish processing both CodeQL reports")
 
 
-def publish(api, expected_app, pr, head, archive_dir, scan_result, digest):
+def publish(api, expected_app, pr, head, archive_dir, scan_result, digest, download_result="success"):
     require_current_pr(api, pr, head)
     summary = "The trusted scanner did not complete successfully. See the control workflow."
     conclusion = "failure"
-    if scan_result == "success":
+    if scan_result == "success" and download_result != "success":
+        summary = "The scan reports could not be downloaded and verified. See the control workflow."
+    elif scan_result == "success":
         try:
             with TemporaryDirectory(prefix="verified-codeql-") as temporary:
                 reports = Path(temporary)
@@ -151,5 +155,6 @@ if __name__ == "__main__":
         raise SystemExit("the production GitHub App is required")
     require_publisher(token, os.environ["CODEQL_APP_SLUG"], app_id)
     success = publish(lambda endpoint, body=None: github(token, endpoint, body), app_id, int(number), head,
-                      Path(sys.argv[1]), os.environ["SCAN_RESULT"], os.environ["ARCHIVE_DIGEST"])
+                      Path(sys.argv[1]), os.environ["SCAN_RESULT"], os.environ["ARCHIVE_DIGEST"],
+                      os.environ["DOWNLOAD_RESULT"])
     raise SystemExit(0 if success else 1)
