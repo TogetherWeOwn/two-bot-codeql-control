@@ -6,8 +6,9 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
-from dismissed import BLOB, RULE, SOURCE, dismissed_rust_results
+from dismissed import ACCEPTED, RULE, SOURCE, SOURCE_BLOBS, context_digest, dismissed_rust_results
 from publish_trusted_codeql import CHECK, publish, verdict
 from trusted_codeql import CODEQL_VERSION, LANGUAGES, REPOSITORY, RUST_VERSION
 
@@ -87,24 +88,36 @@ class TrustedCodeqlTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expected App check"):
             publish(api, APP + 1, "canary/codeql", 123, HEAD, self.root)
 
-    def test_dismissal_matches_report_with_implicit_end_line_and_unchanged_blob(self):
+    def test_dismissal_requires_unchanged_locations_flows_and_blobs(self):
         region = {"startLine": 54, "startColumn": 44, "endColumn": 69}
         location = {"physicalLocation": {
             "artifactLocation": {"uri": SOURCE, "uriBaseId": "%SRCROOT%"}, "region": region,
         }}
+        sink = "crates/core/src/internal_actions.rs"
+        sink_location = {"physicalLocation": {
+            "artifactLocation": {"uri": sink, "uriBaseId": "%SRCROOT%", "index": 1},
+            "region": {"startLine": 200},
+        }}
+        result = {"ruleId": RULE, "ruleIndex": 0, "locations": [location],
+                  "relatedLocations": [location],
+                  "codeFlows": [{"threadFlows": [{"locations": [{"location": sink_location}]}]}]}
         run = {"tool": {"driver": {"rules": [{"properties": {"security-severity": "9.0"}}]}},
-               "results": [{"ruleId": RULE, "ruleIndex": 0, "locations": [location]}]}
+               "results": [result]}
         report = self.root / "rust.sarif"
-        report.write_text(json.dumps({"runs": [run]}))
 
-        def verify_blob(endpoint):
-            self.assertEqual(endpoint, f"contents/{SOURCE}?ref={HEAD}")
-            return {"type": "file", "path": SOURCE, "sha": BLOB}
+        def verify_blob(endpoint, *, changed=None):
+            path, query = endpoint.removeprefix("contents/").split("?", 1)
+            self.assertEqual(query, f"ref={HEAD}")
+            return {"type": "file", "path": path, "sha": HEAD if path == changed else SOURCE_BLOBS[path]}
 
-        self.assertEqual(dismissed_rust_results(verify_blob, HEAD, self.root), 1)
-        self.assertEqual(dismissed_rust_results(
-            lambda _: {"type": "file", "path": SOURCE, "sha": HEAD}, HEAD, self.root), 0)
-        region["endLine"] = 55
-        report.write_text(json.dumps({"runs": [run]}))
-        self.assertEqual(dismissed_rust_results(verify_blob, HEAD, self.root), 0)
+        with patch.dict(ACCEPTED, {(54, 44, 54, 69): context_digest(result)}):
+            region["endLine"] = 54
+            sink_location["physicalLocation"]["artifactLocation"]["index"] = 2
+            report.write_text(json.dumps({"runs": [run]}))
+            self.assertEqual(dismissed_rust_results(verify_blob, HEAD, self.root), 1)
+            self.assertEqual(dismissed_rust_results(
+                lambda endpoint: verify_blob(endpoint, changed=sink), HEAD, self.root), 0)
+            sink_location["physicalLocation"]["region"]["startLine"] += 1
+            report.write_text(json.dumps({"runs": [run]}))
+            self.assertEqual(dismissed_rust_results(verify_blob, HEAD, self.root), 0)
 
