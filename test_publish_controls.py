@@ -66,6 +66,12 @@ class PublisherControlTests(unittest.TestCase):
         self.assertIn("DOWNLOAD_RESULT: ${{ steps.download.outcome }}", workflow)
         self.assertIn('os.environ["DOWNLOAD_RESULT"]', Path(publish.__file__).read_text())
 
+    def test_apparmor_profile_include_has_no_trailing_comma(self):
+        # apparmor_parser rejects "include <...>," (line-2 syntax error); every dispatch failed before scanning.
+        workflow = WORKFLOW.read_text()
+        self.assertIn("\n          include <tunables/global>\n", workflow)
+        self.assertNotRegex(workflow, r"include <[^>]+>,")
+
 
 if __name__ == "__main__":
     unittest.main()
