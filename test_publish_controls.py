@@ -72,6 +72,25 @@ class PublisherControlTests(unittest.TestCase):
         self.assertIn("\n          include <tunables/global>\n", workflow)
         self.assertNotRegex(workflow, r"include <[^>]+>,")
 
+    def test_new_heads_supersede_the_scan_for_the_same_pr(self):
+        workflow = WORKFLOW.read_text()
+        self.assertIn(
+            "  group: scan-pr-${{ inputs.pr }}\n  cancel-in-progress: true\n",
+            workflow,
+        )
+
+    def test_stale_scan_skips_setup_and_publication(self):
+        workflow = WORKFLOW.read_text()
+        scan, publish_job = workflow.split("\n  publish:\n", 1)
+        self.assertIn("stale: ${{ steps.head.outputs.stale }}", scan)
+        steps = scan.split("\n      - ")[1:]
+        self.assertIn('echo "stale=true" >> "$GITHUB_OUTPUT"', steps[0])
+        self.assertTrue(steps[1:])
+        for step in steps[1:]:
+            self.assertIn("if: steps.head.outputs.stale != 'true'", step)
+        self.assertIn("!cancelled()", publish_job)
+        self.assertIn("&& needs.scan.outputs.stale != 'true'", publish_job)
+
 
 if __name__ == "__main__":
     unittest.main()
