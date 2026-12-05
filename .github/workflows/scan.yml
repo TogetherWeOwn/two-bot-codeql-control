@@ -1,4 +1,5 @@
 name: Trusted CodeQL
+run-name: Trusted CodeQL for PR #${{ inputs.pr }} at ${{ inputs.head_sha }}
 
 on:
   workflow_dispatch:
@@ -18,8 +19,9 @@ env:
   SCANNER_SHA: 014b6dfbfe858bdf2f103ec564a57b9fffe66862
 
 concurrency:
-  group: scan-pr-${{ inputs.pr }}-${{ inputs.head_sha }}
-  cancel-in-progress: false
+  # GitHub can cancel an older run before any steps start. Dispatch only a verified live head.
+  group: scan-pr-${{ inputs.pr }}
+  cancel-in-progress: true
 
 jobs:
   scan:
@@ -29,19 +31,44 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:
+      stale: ${{ steps.head.outputs.stale }}
       artifact-id: ${{ steps.reports.outputs.artifact-id }}
       artifact-digest: ${{ steps.reports.outputs.artifact-digest }}
     steps:
+      - name: Check that the PR head is still current
+        id: head
+        shell: bash
+        env:
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+        run: |
+          if [[ ! "$PR" =~ ^[1-9][0-9]{0,6}$ || ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Provide a PR number and a full lowercase head SHA."
+            exit 1
+          fi
+          if ! live=$(curl --fail --silent --show-error --max-time 10 \
+            "https://api.github.com/repos/TogetherWeOwn/two-bot-next/pulls/$PR" \
+            | jq -er 'select((.state == "open" or .state == "closed") and (.head.sha | test("^[0-9a-f]{40}$"))) | "\(.state) \(.head.sha)"'); then
+            echo "::warning::Could not read the live PR head. The scanner and publisher will perform their existing checks."
+            exit 0
+          fi
+          if [[ "$live" != "open $HEAD_SHA" ]]; then
+            echo "PR $PR is no longer open at $HEAD_SHA. Skipping the scan."
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.head.outputs.stale != 'true'
         with:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.head.outputs.stale != 'true'
         with:
           repository: TogetherWeOwn/two-bot-next
           ref: ${{ env.SCANNER_SHA }}
           path: scanner
           persist-credentials: false
       - name: Install isolated scan tools
+        if: steps.head.outputs.stale != 'true'
         working-directory: ${{ runner.temp }}
         run: |
           sudo apt-get update -qq
@@ -67,6 +94,7 @@ jobs:
           tar --extract --file codeql-bundle-rust-linux64.tar.zst --directory rust
           tar --extract --file codeql-bundle-javascript-linux64.tar.zst --directory javascript-typescript
       - name: Provision registry cache from verified lockfiles
+        if: steps.head.outputs.stale != 'true'
         env:
           PR: ${{ inputs.pr }}
           HEAD_SHA: ${{ inputs.head_sha }}
@@ -78,6 +106,7 @@ jobs:
           TRUSTED_RUST_TOOLCHAIN="$(rustup run 1.100.0 rustc --print sysroot)" \
             python3 seed_cargo.py "$PR" "$HEAD_SHA" "$CARGO_HOME" "$RUNNER_TEMP"
       - name: Scan the exact PR head
+        if: steps.head.outputs.stale != 'true'
         env:
           PR: ${{ inputs.pr }}
           HEAD_SHA: ${{ inputs.head_sha }}
@@ -87,6 +116,7 @@ jobs:
             --rust-toolchain "$(rustup run 1.100.0 rustc --print sysroot)" \
             --cargo-cache "$RUNNER_TEMP/scan-cargo" --output "$RUNNER_TEMP/reports"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.head.outputs.stale != 'true'
         id: reports
         with:
           name: trusted-codeql-${{ github.run_id }}-${{ github.run_attempt }}
@@ -98,6 +128,7 @@ jobs:
     if: >-
       !cancelled() && github.repository == 'TogetherWeOwn/two-bot-codeql-control'
       && github.ref == 'refs/heads/main' && vars.CODEQL_PUBLISHER_ENABLED == 'true'
+      && needs.scan.outputs.stale != 'true'
     needs: scan
     permissions:
       contents: read
